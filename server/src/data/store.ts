@@ -1,4 +1,3 @@
-import mongoose from 'mongoose';
 import { initialStations } from './seedStations.js';
 import { initialUsers, initialReviews, initialReports, initialTripPlans } from './seedData.js';
 import { IChargingStation, IUser, IReview, IReport, ITripPlan } from '../types/index.js';
@@ -8,7 +7,7 @@ import { Review } from '../models/Review.js';
 import { Report } from '../models/Report.js';
 import { TripPlan } from '../models/TripPlan.js';
 
-// In-Memory fallback store
+// Dual-engine store: MongoDB via Mongoose when connected, with seamless in-memory fallback
 class DataStore {
   private stations: IChargingStation[] = [...initialStations];
   private users: IUser[] = [...initialUsers];
@@ -16,9 +15,32 @@ class DataStore {
   private reports: IReport[] = [...initialReports];
   private tripPlans: ITripPlan[] = [...initialTripPlans];
   public isMongoConnected: boolean = false;
+  private mongoSeeded: boolean = false;
 
   public setMongoConnected(status: boolean) {
     this.isMongoConnected = status;
+  }
+
+  public async seedMongoIfEmpty(): Promise<void> {
+    if (!this.isMongoConnected || this.mongoSeeded) return;
+    this.mongoSeeded = true;
+    try {
+      const [stationCount, userCount, reviewCount, reportCount, tripCount] = await Promise.all([
+        ChargingStation.countDocuments(),
+        User.countDocuments(),
+        Review.countDocuments(),
+        Report.countDocuments(),
+        TripPlan.countDocuments(),
+      ]);
+
+      if (stationCount === 0) await ChargingStation.insertMany(initialStations);
+      if (userCount === 0) await User.insertMany(initialUsers);
+      if (reviewCount === 0) await Review.insertMany(initialReviews);
+      if (reportCount === 0) await Report.insertMany(initialReports);
+      if (tripCount === 0) await TripPlan.insertMany(initialTripPlans);
+    } catch (err) {
+      console.warn('MongoDB seed check warning:', err);
+    }
   }
 
   // --- STATIONS ---
@@ -36,7 +58,9 @@ class DataStore {
     page?: number;
     limit?: number;
   }) {
-    let result = [...this.stations];
+    let result: IChargingStation[] = this.isMongoConnected
+      ? ((await ChargingStation.find().lean()) as unknown as IChargingStation[])
+      : [...this.stations];
 
     if (params.city && params.city !== 'All') {
       result = result.filter(
@@ -88,7 +112,6 @@ class DataStore {
       );
     }
 
-    // Sorting
     if (params.sort === 'price-asc') {
       result.sort((a, b) => a.pricing.pricePerKWh - b.pricing.pricePerKWh);
     } else if (params.sort === 'power-desc') {
@@ -96,7 +119,6 @@ class DataStore {
     } else if (params.sort === 'rating-desc') {
       result.sort((a, b) => b.rating - a.rating);
     } else {
-      // Default: verified first, then highest rating
       result.sort((a, b) => (b.isVerified ? 1 : 0) - (a.isVerified ? 1 : 0) || b.rating - a.rating);
     }
 
@@ -115,6 +137,9 @@ class DataStore {
   }
 
   async getStationById(id: string): Promise<IChargingStation | null> {
+    if (this.isMongoConnected) {
+      return (await ChargingStation.findById(id).lean()) as unknown as IChargingStation | null;
+    }
     const s = this.stations.find((item) => item._id === id);
     return s || null;
   }
@@ -165,11 +190,24 @@ class DataStore {
       updatedAt: new Date().toISOString(),
     };
 
+    if (this.isMongoConnected) {
+      const created = await ChargingStation.create(newStation);
+      return created.toObject() as unknown as IChargingStation;
+    }
+
     this.stations.unshift(newStation);
     return newStation;
   }
 
   async updateStation(id: string, updates: Partial<IChargingStation>): Promise<IChargingStation | null> {
+    if (this.isMongoConnected) {
+      return (await ChargingStation.findByIdAndUpdate(
+        id,
+        { ...updates, updatedAt: new Date().toISOString() },
+        { new: true }
+      ).lean()) as unknown as IChargingStation | null;
+    }
+
     const idx = this.stations.findIndex((s) => s._id === id);
     if (idx === -1) return null;
     this.stations[idx] = {
@@ -181,6 +219,11 @@ class DataStore {
   }
 
   async deleteStation(id: string): Promise<boolean> {
+    if (this.isMongoConnected) {
+      const deleted = await ChargingStation.findByIdAndDelete(id);
+      return Boolean(deleted);
+    }
+
     const initialLen = this.stations.length;
     this.stations = this.stations.filter((s) => s._id !== id);
     return this.stations.length < initialLen;
@@ -188,11 +231,17 @@ class DataStore {
 
   // --- USERS ---
   async findUserByEmail(email: string): Promise<IUser | null> {
+    if (this.isMongoConnected) {
+      return (await User.findOne({ email: email.toLowerCase() }).lean()) as unknown as IUser | null;
+    }
     const u = this.users.find((user) => user.email.toLowerCase() === email.toLowerCase());
     return u || null;
   }
 
   async findUserById(id: string): Promise<IUser | null> {
+    if (this.isMongoConnected) {
+      return (await User.findById(id).lean()) as unknown as IUser | null;
+    }
     const u = this.users.find((user) => user._id === id);
     return u || null;
   }
@@ -214,11 +263,21 @@ class DataStore {
       },
       createdAt: new Date().toISOString(),
     };
+
+    if (this.isMongoConnected) {
+      const created = await User.create(newUser);
+      return created.toObject() as unknown as IUser;
+    }
+
     this.users.push(newUser);
     return newUser;
   }
 
   async updateUser(id: string, updates: Partial<IUser>): Promise<IUser | null> {
+    if (this.isMongoConnected) {
+      return (await User.findByIdAndUpdate(id, updates, { new: true }).lean()) as unknown as IUser | null;
+    }
+
     const idx = this.users.findIndex((u) => u._id === id);
     if (idx === -1) return null;
     this.users[idx] = {
@@ -230,6 +289,11 @@ class DataStore {
 
   // --- REVIEWS ---
   async getReviews(stationId?: string): Promise<IReview[]> {
+    if (this.isMongoConnected) {
+      const query = stationId ? { stationId, status: 'approved' } : {};
+      return (await Review.find(query).sort({ createdAt: -1 }).lean()) as unknown as IReview[];
+    }
+
     if (stationId) {
       return this.reviews.filter((r) => r.stationId === stationId && r.status === 'approved');
     }
@@ -250,9 +314,23 @@ class DataStore {
       status: 'approved',
       createdAt: new Date().toISOString(),
     };
+
+    if (this.isMongoConnected) {
+      await Review.create(review);
+      const stationReviews = (await Review.find({
+        stationId: review.stationId,
+        status: 'approved',
+      }).lean()) as unknown as IReview[];
+      const avg = stationReviews.reduce((sum, r) => sum + r.rating, 0) / stationReviews.length;
+      await this.updateStation(review.stationId, {
+        rating: Number(avg.toFixed(1)),
+        reviewCount: stationReviews.length,
+      });
+      return review;
+    }
+
     this.reviews.unshift(review);
 
-    // Update station average rating
     const stationReviews = this.reviews.filter((r) => r.stationId === review.stationId && r.status === 'approved');
     const avg = stationReviews.reduce((sum, r) => sum + r.rating, 0) / stationReviews.length;
     await this.updateStation(review.stationId, {
@@ -264,6 +342,10 @@ class DataStore {
   }
 
   async updateReviewStatus(id: string, status: 'approved' | 'rejected'): Promise<IReview | null> {
+    if (this.isMongoConnected) {
+      return (await Review.findByIdAndUpdate(id, { status }, { new: true }).lean()) as unknown as IReview | null;
+    }
+
     const idx = this.reviews.findIndex((r) => r._id === id);
     if (idx === -1) return null;
     this.reviews[idx].status = status;
@@ -272,6 +354,11 @@ class DataStore {
 
   // --- REPORTS ---
   async getReports(status?: string): Promise<IReport[]> {
+    if (this.isMongoConnected) {
+      const query = status ? { status } : {};
+      return (await Report.find(query).sort({ createdAt: -1 }).lean()) as unknown as IReport[];
+    }
+
     if (status) {
       return this.reports.filter((r) => r.status === status);
     }
@@ -291,11 +378,21 @@ class DataStore {
       adminNotes: '',
       createdAt: new Date().toISOString(),
     };
+
+    if (this.isMongoConnected) {
+      await Report.create(report);
+      return report;
+    }
+
     this.reports.unshift(report);
     return report;
   }
 
   async updateReport(id: string, updates: Partial<IReport>): Promise<IReport | null> {
+    if (this.isMongoConnected) {
+      return (await Report.findByIdAndUpdate(id, updates, { new: true }).lean()) as unknown as IReport | null;
+    }
+
     const idx = this.reports.findIndex((r) => r._id === id);
     if (idx === -1) return null;
     this.reports[idx] = { ...this.reports[idx], ...updates };
@@ -304,6 +401,11 @@ class DataStore {
 
   // --- TRIP PLANS ---
   async getTripPlans(userId?: string): Promise<ITripPlan[]> {
+    if (this.isMongoConnected) {
+      const query = userId ? { userId } : {};
+      return (await TripPlan.find(query).sort({ createdAt: -1 }).lean()) as unknown as ITripPlan[];
+    }
+
     if (userId) {
       return this.tripPlans.filter((t) => t.userId === userId);
     }
@@ -327,26 +429,36 @@ class DataStore {
       assumptions: plan.assumptions || [],
       createdAt: new Date().toISOString(),
     };
+
+    if (this.isMongoConnected) {
+      await TripPlan.create(newPlan);
+      return newPlan;
+    }
+
     this.tripPlans.unshift(newPlan);
     return newPlan;
   }
 
   // --- ADMIN STATS ---
   async getAdminStats() {
-    const totalStations = this.stations.length;
-    const verifiedStations = this.stations.filter((s) => s.isVerified).length;
-    const fastChargingStations = this.stations.filter((s) => s.chargingPower >= 50).length;
-    const totalUsers = this.users.length;
-    const totalReviews = this.reviews.length;
-    const pendingReports = this.reports.filter((r) => r.status === 'pending').length;
+    const stations = this.isMongoConnected
+      ? ((await ChargingStation.find().lean()) as unknown as IChargingStation[])
+      : this.stations;
+    const usersCount = this.isMongoConnected ? await User.countDocuments() : this.users.length;
+    const reviewsCount = this.isMongoConnected ? await Review.countDocuments() : this.reviews.length;
+    const pendingReports = this.isMongoConnected
+      ? await Report.countDocuments({ status: 'pending' })
+      : this.reports.filter((r) => r.status === 'pending').length;
 
-    // Available vs occupied vs unknown
-    const available = this.stations.filter((s) => s.availabilityStatus === 'Available').length;
-    const occupied = this.stations.filter((s) => s.availabilityStatus === 'Occupied').length;
-    const unknown = this.stations.filter((s) => s.availabilityStatus === 'Status unknown').length;
+    const totalStations = stations.length;
+    const verifiedStations = stations.filter((s) => s.isVerified).length;
+    const fastChargingStations = stations.filter((s) => s.chargingPower >= 50).length;
 
-    // Cities covered
-    const cities = Array.from(new Set(this.stations.map((s) => s.city)));
+    const available = stations.filter((s) => s.availabilityStatus === 'Available').length;
+    const occupied = stations.filter((s) => s.availabilityStatus === 'Occupied').length;
+    const unknown = stations.filter((s) => s.availabilityStatus === 'Status unknown').length;
+
+    const cities = Array.from(new Set(stations.map((s) => s.city)));
 
     return {
       totalStations,
@@ -358,8 +470,8 @@ class DataStore {
       unknown,
       citiesCount: cities.length,
       cities,
-      totalUsers,
-      totalReviews,
+      totalUsers: usersCount,
+      totalReviews: reviewsCount,
       pendingReports,
     };
   }

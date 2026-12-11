@@ -1,9 +1,10 @@
 import mongoose, { Schema, Document } from 'mongoose';
 import { IReview } from '../types/index.js';
 
-export interface IReviewDoc extends Document, Omit<IReview, '_id'> {}
+export interface IReviewDoc extends Document<string>, IReview {}
 
 const ReviewSchema = new Schema<IReviewDoc>({
+  _id: { type: String, default: () => 'rev-' + Date.now() },
   stationId: { type: String, required: true, index: true },
   userId: { type: String, required: true, index: true },
   userName: { type: String, required: true },

@@ -2,6 +2,7 @@
   "name": "ev-charge-access",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "EV Charge Access — Smart EV Charging Accessibility Platform",
   "scripts": {
     "build": "npm install --prefix client --include=dev --legacy-peer-deps && npm run build --prefix client && npm install --prefix server --include=dev && npm run build --prefix server",

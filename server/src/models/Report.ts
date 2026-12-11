@@ -1,9 +1,10 @@
 import mongoose, { Schema, Document } from 'mongoose';
 import { IReport } from '../types/index.js';
 
-export interface IReportDoc extends Document, Omit<IReport, '_id'> {}
+export interface IReportDoc extends Document<string>, IReport {}
 
 const ReportSchema = new Schema<IReportDoc>({
+  _id: { type: String, default: () => 'rep-' + Date.now() },
   stationId: { type: String, required: true, index: true },
   stationName: { type: String, required: true },
   reporterId: { type: String, default: null },

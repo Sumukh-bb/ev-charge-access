@@ -1,9 +1,10 @@
 import mongoose, { Schema, Document } from 'mongoose';
 import { IChargingStation } from '../types/index.js';
 
-export interface IChargingStationDoc extends Document, Omit<IChargingStation, '_id'> {}
+export interface IChargingStationDoc extends Document<string>, IChargingStation {}
 
 const ChargingStationSchema = new Schema<IChargingStationDoc>({
+  _id: { type: String, default: () => 'sta-' + Date.now() },
   name: { type: String, required: true, index: true },
   operator: { type: String, required: true, index: true },
   address: { type: String, required: true },

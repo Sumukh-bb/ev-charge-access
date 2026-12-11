@@ -1,9 +1,10 @@
 import mongoose, { Schema, Document } from 'mongoose';
 import { ITripPlan } from '../types/index.js';
 
-export interface ITripPlanDoc extends Document, Omit<ITripPlan, '_id'> {}
+export interface ITripPlanDoc extends Document<string>, ITripPlan {}
 
 const TripPlanSchema = new Schema<ITripPlanDoc>({
+  _id: { type: String, default: () => 'trip-' + Date.now() },
   userId: { type: String, default: null, index: true },
   origin: { type: String, required: true },
   destination: { type: String, required: true },

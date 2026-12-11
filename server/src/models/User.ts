@@ -1,9 +1,10 @@
 import mongoose, { Schema, Document } from 'mongoose';
 import { IUser } from '../types/index.js';
 
-export interface IUserDoc extends Document, Omit<IUser, '_id'> {}
+export interface IUserDoc extends Document<string>, IUser {}
 
 const UserSchema = new Schema<IUserDoc>({
+  _id: { type: String, default: () => 'usr-' + Date.now() },
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true, lowercase: true, index: true },
   password: { type: String, required: true },
